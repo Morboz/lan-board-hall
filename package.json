@@ -1,0 +1,9 @@
+{
+  "name": "lan-board-hall",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "雅集棋馆 · 局域网三合一精品棋室 (跳棋 · 五子棋/连珠 · Blokus角斗士)",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="ivory">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>琉璃角斗士 · 官方 Blokus 局域网联机</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Topbar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-emblem" aria-hidden="true">
+          <span class="em-b"></span><span class="em-y"></span>
+          <span class="em-g"></span><span class="em-r"></span>
+        </div>
+        <div class="brand-text">
+          <h1>琉璃角斗士</h1>
+          <span class="brand-sub">Blokus 官方规则</span>
+        </div>
+        <div id="room-pill" class="room-pill hidden">
+          <span id="room-pill-text">房间 ----</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="theme-switcher" role="group" aria-label="棋盘主题">
+          <button class="theme-btn active" data-theme-pick="ivory" title="象牙琉璃">象牙白</button>
+          <button class="theme-btn" data-theme-pick="walnut" title="胡桃宝石">胡桃木</button>
+          <button class="theme-btn" data-theme-pick="midnight" title="星夜水晶">星夜晶</button>
+        </div>
+
+        <button id="btn-invite-toggle" class="icon-btn hidden" title="局域网邀请 / 二维码">
+          <span class="btn-ico">⊞</span><span class="btn-lbl">邀请</span>
+        </button>
+        <button id="btn-anchors" class="icon-btn active" title="显示 / 隐藏同色角点提示">
+          <span class="btn-ico">◈</span><span class="btn-lbl" id="btn-anchors-lbl">角点提示</span>
+        </button>
+        <button id="btn-sound" class="icon-btn active" title="开启 / 关闭音效">
+          <span class="btn-ico">♪</span><span class="btn-lbl">音效</span>
+        </button>
+        <button id="btn-lobby" class="icon-btn" title="返回大厅">
+          <span class="btn-ico">⌂</span><span class="btn-lbl">大厅</span>
+        </button>
+        <a href="/" class="icon-btn" style="text-decoration:none" title="返回雅集棋馆切换其他游戏">
+          <span class="btn-ico">❖</span><span class="btn-lbl">换游戏</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- 3-Column Stage: Left Piece Tray | Center Board | Right Scoreboard & LAN -->
+    <main class="stage">
+      <!-- Left: 21-Piece Jewel Tray -->
+      <aside class="tray-panel">
+        <div class="tray-header">
+          <div class="tray-title-row">
+            <span id="tray-color-dot" class="color-dot"></span>
+            <strong id="tray-title">宝石蓝 棋盒</strong>
+          </div>
+          <span id="tray-count" class="tray-count">21/21 枚</span>
+        </div>
+
+        <!-- Color Peek Tabs (for viewing opponent or 2nd color pieces) -->
+        <div id="tray-color-tabs" class="tray-color-tabs"></div>
+
+        <!-- Active Piece Transform Controls -->
+        <div class="transform-box">
+          <div id="selected-preview" class="selected-preview"></div>
+          <div class="transform-meta">
+            <div class="selected-name" id="selected-name">请选择棋子</div>
+            <div class="transform-btns">
+              <button id="btn-rotate" class="tf-btn" title="顺时针旋转 90° (快捷键 R / 右键)">↺ 旋转</button>
+              <button id="btn-flip" class="tf-btn" title="左右镜像翻转 (快捷键 F)">⇄ 翻转</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 21 Polyomino Grid -->
+        <div id="pieces-grid" class="pieces-grid"></div>
+      </aside>
+
+      <!-- Center: Carved Blokus Board -->
+      <section class="board-wrap" id="board-wrap">
+        <canvas id="board-canvas"></canvas>
+        <div id="touch-bar" class="touch-bar hidden">
+          <button type="button" id="btn-touch-rotate" class="touch-btn">↺ 旋转</button>
+          <button type="button" id="btn-touch-flip" class="touch-btn">⇄ 翻转</button>
+          <button type="button" id="btn-touch-confirm" class="touch-btn touch-confirm">✓ 确认落子</button>
+        </div>
+        <div class="shortcut-bar" id="shortcut-bar">
+          左键落子 · 右键 / 滚轮 / <kbd>R</kbd> 旋转 · <kbd>F</kbd> 翻转
+        </div>
+        <div id="emote-bubble" class="emote-bubble hidden"></div>
+      </section>
+
+      <!-- Right: Scoreboard, LAN Invite & Actions -->
+      <aside class="hud-panel">
+        <div class="status-card">
+          <div class="turn-pill" id="turn-pill">
+            <span id="turn-dot" class="color-dot"></span>
+            <span id="turn-text">请在大厅选择模式开始</span>
+          </div>
+          <div id="seats-list" class="seats-list"></div>
+          <button id="btn-fill-ai" class="btn-primary-gold hidden" style="height:36px;font-size:13px;">
+            AI 补位并立即开战
+          </button>
+        </div>
+
+        <div class="center-card">
+          <!-- LAN Invite Panel -->
+          <div id="invite-panel" class="invite-panel hidden">
+            <div class="invite-header">
+              <span class="invite-title">局域网联机邀请</span>
+              <span class="invite-code-badge" id="invite-code">----</span>
+            </div>
+            <div class="qr-box" id="qr-box"></div>
+            <div class="invite-url-row">
+              <input type="text" id="invite-url" readonly value="" aria-label="局域网邀请链接" />
+              <button id="btn-copy-url" class="btn-gold-sm">复制</button>
+            </div>
+            <p class="invite-hint">同局域网 Mac / PC / 手机打开链接或扫码即可加入</p>
+          </div>
+
+          <div class="action-grid">
+            <button id="btn-undo" class="btn-glass" disabled>↶ 悔棋</button>
+            <button id="btn-restart" class="btn-glass">↻ 重开</button>
+          </div>
+
+          <div id="emote-bar" class="emote-bar hidden">
+            <button class="emote-btn" data-emote="漂亮！">漂亮！</button>
+            <button class="emote-btn" data-emote="被封死啦">被封死啦</button>
+            <button class="emote-btn" data-emote="思考中…">思考中…</button>
+            <button class="emote-btn" data-emote="手下留情">手下留情</button>
+          </div>
+
+          <div class="rules-box">
+            <strong>官方角斗士规则</strong>
+            <ul>
+              <li>首枚棋子须覆盖本色<strong>起始星位</strong>。</li>
+              <li>后续棋子须与同色已有棋子<strong>角对角相连</strong>，且<strong>不可同色贴边</strong>（可与异色贴边）。</li>
+              <li>官方计分：剩余每格 <strong>-1 分</strong>；全部放完 <strong>+15 分</strong>；以 1 格单珠收官 <strong>+20 分</strong>。</li>
+            </ul>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Lobby Overlay -->
+  <div id="lobby-overlay" class="overlay">
+    <div class="lobby-card">
+      <div class="lobby-hero">
+        <div class="lobby-emblem">
+          <span class="em-b"></span><span class="em-y"></span>
+          <span class="em-g"></span><span class="em-r"></span>
+        </div>
+        <h2>琉璃角斗士 · Blokus</h2>
+        <p>100% 官方规则 · 21 枚全套多格骨牌 · 局域网 2–4 人联机与 AI 对弈</p>
+      </div>
+
+      <div class="lobby-tabs" role="tablist">
+        <button class="tab-btn active" data-tab="create">创建联机房</button>
+        <button class="tab-btn" data-tab="join">加入局域网</button>
+        <button class="tab-btn" data-tab="local">本地 / 人机</button>
+      </div>
+
+      <!-- Tab 1: Create LAN Room -->
+      <div class="tab-pane active" id="pane-create">
+        <div class="form-row">
+          <label for="create-name">你的昵称</label>
+          <input id="create-name" type="text" maxlength="14" placeholder="例如：方块猎手" />
+        </div>
+
+        <div class="form-row">
+          <label>选择官方游戏模式</label>
+          <div class="mode-list" id="create-modes"></div>
+        </div>
+
+        <div class="adv-item" id="create-duo-start-row">
+          <label>14×14 起始位置</label>
+          <div class="mini-seg" id="create-duo-start-seg">
+            <button type="button" class="seg-btn active" data-val="star">官方星位 (E5/J10)</button>
+            <button type="button" class="seg-btn" data-val="corner">对角角落 (A1/N14)</button>
+          </div>
+        </div>
+
+        <button id="btn-create-room" class="btn-primary-gold">创建局域网房间</button>
+      </div>
+
+      <!-- Tab 2: Join LAN Room -->
+      <div class="tab-pane" id="pane-join">
+        <div class="form-row two-col">
+          <div>
+            <label for="join-name">你的昵称</label>
+            <input id="join-name" type="text" maxlength="14" placeholder="例如：角斗大师" />
+          </div>
+          <div>
+            <label for="join-code">4 位房间号</label>
+            <input id="join-code" type="text" maxlength="4" inputmode="numeric" placeholder="如 5210" />
+          </div>
+        </div>
+
+        <button id="btn-join-room" class="btn-primary-gold">加入房间</button>
+
+        <div class="rooms-browser">
+          <div class="rooms-header">
+            <span>当前局域网活跃房间</span>
+            <button id="btn-refresh-rooms" class="text-btn">刷新</button>
+          </div>
+          <div id="rooms-list" class="rooms-list">
+            <div class="rooms-empty">暂无开放房间，可点击「创建联机房」开一局</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Local / vs AI -->
+      <div class="tab-pane" id="pane-local">
+        <div class="form-row">
+          <label>选择官方游戏模式</label>
+          <div class="mode-list" id="local-modes"></div>
+        </div>
+
+        <div class="adv-item" id="local-duo-start-row">
+          <label>14×14 起始位置</label>
+          <div class="mini-seg" id="local-duo-start-seg">
+            <button type="button" class="seg-btn active" data-val="star">官方星位 (E5/J10)</button>
+            <button type="button" class="seg-btn" data-val="corner">对角角落 (A1/N14)</button>
+          </div>
+        </div>
+
+        <div class="adv-item">
+          <label>AI 强度</label>
+          <div class="mini-seg" id="ai-diff-seg">
+            <button type="button" class="seg-btn" data-val="beginner">轻松 AI</button>
+            <button type="button" class="seg-btn active" data-val="intermediate">标准 AI</button>
+            <button type="button" class="seg-btn" data-val="master">封锁高手</button>
+          </div>
+        </div>
+
+        <div class="local-btns">
+          <button id="btn-start-local" class="btn-primary-gold">同屏多人对战</button>
+          <button id="btn-start-ai" class="btn-secondary-gold">单人 vs AI</button>
+        </div>
+      </div>
+
+      <div class="lan-footer">
+        <span class="lan-dot"></span>
+        <span id="lan-footer-text">正在检测局域网地址…</span>
+        <a href="/" class="text-btn" style="margin-left:auto;text-decoration:none">← 返回棋馆</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Undo Request Toast -->
+  <div id="undo-toast" class="undo-toast hidden">
+    <span id="undo-toast-text">对手请求悔棋一步</span>
+    <div class="undo-toast-btns">
+      <button id="btn-undo-accept" class="btn-gold-sm">同意</button>
+      <button id="btn-undo-decline" class="btn-glass-sm">拒绝</button>
+    </div>
+  </div>
+
+  <!-- Victory Standings Overlay -->
+  <div id="victory-overlay" class="overlay hidden">
+    <div class="victory-card">
+      <div class="victory-crown">♛</div>
+      <h2 id="victory-title">对局结算</h2>
+      <p id="victory-sub">官方计分排行榜</p>
+      <div id="victory-standings" class="victory-standings"></div>
+      <div class="victory-actions">
+        <button id="btn-rematch" class="btn-primary-gold">再来一局</button>
+        <button id="btn-inspect-board" class="btn-secondary-gold">查看终局棋盘</button>
+        <button id="btn-victory-lobby" class="btn-glass">返回大厅换模式</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="./js/client.js"></script>
+</body>
+</html>
