@@ -795,19 +795,19 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
   });
 });
 
-document.querySelectorAll('#pane-create .rule-opt').forEach((btn) => {
+document.querySelectorAll('#pane-create .rule-opt[data-super]').forEach((btn) => {
   btn.addEventListener('click', () => {
     app.createSuperJump = btn.dataset.super === 'true';
-    document.querySelectorAll('#pane-create .rule-opt').forEach((b) =>
+    document.querySelectorAll('#pane-create .rule-opt[data-super]').forEach((b) =>
       b.classList.toggle('active', b === btn)
     );
   });
 });
 
-document.querySelectorAll('#local-rule-toggle .rule-opt').forEach((btn) => {
+document.querySelectorAll('#local-rule-toggle .rule-opt[data-super]').forEach((btn) => {
   btn.addEventListener('click', () => {
     app.localSuperJump = btn.dataset.super === 'true';
-    document.querySelectorAll('#local-rule-toggle .rule-opt').forEach((b) =>
+    document.querySelectorAll('#local-rule-toggle .rule-opt[data-super]').forEach((b) =>
       b.classList.toggle('active', b === btn)
     );
   });
