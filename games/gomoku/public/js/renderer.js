@@ -617,18 +617,20 @@ export class GobanRenderer {
     // 5. Stone Landing Ripples
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const rp = this.ripples[i];
-      const t = (now - rp.start) / rp.dur;
-      if (t >= 1) {
+      const rawT = (now - rp.start) / rp.dur;
+      if (rawT < 0) continue;
+      if (rawT >= 1) {
         this.ripples.splice(i, 1);
         continue;
       }
+      const t = Math.min(1, rawT);
       const ease = 1 - Math.pow(1 - t, 3);
       ctx.save();
       ctx.strokeStyle = rp.color;
       ctx.globalAlpha = (1 - t) * 0.75;
       ctx.lineWidth = Math.max(1, 2.5 * (1 - t));
       ctx.beginPath();
-      ctx.arc(rp.x, rp.y, this.cell * (0.45 + ease * 0.55), 0, Math.PI * 2);
+      ctx.arc(rp.x, rp.y, Math.max(1, this.cell * (0.45 + ease * 0.55)), 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }

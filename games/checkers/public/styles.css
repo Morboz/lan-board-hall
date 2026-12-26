@@ -308,11 +308,117 @@ html, body {
 /* ============================================================
    Right Side HUD Panel
    ============================================================ */
+.players-card {
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 16px;
+  padding: 11px 12px;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-card);
+}
+
+.players-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.p-row {
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--panel-border);
+  background: var(--btn-glass-bg);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.p-row.active-turn {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: rgba(230, 190, 122, 0.13);
+}
+
+.p-row-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.p-row .marble-badge {
+  width: 26px;
+  height: 26px;
+}
+
+.p-row .player-name {
+  font-size: 13px;
+}
+
+.p-row .progress-row {
+  margin-top: 6px;
+  gap: 8px;
+}
+
+.p-row .progress-track {
+  height: 5px;
+}
+
+.count-seg {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--input-bg);
+  border: 1px solid var(--panel-border);
+}
+
+.count-btn {
+  height: 32px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.count-btn.active {
+  background: linear-gradient(135deg, var(--accent-bright), var(--accent));
+  color: var(--accent-text);
+}
+
+.victory-ranks {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rank-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: var(--btn-glass-bg);
+  border: 1px solid var(--panel-border);
+  font-size: 12.5px;
+}
+
+.rank-row.first {
+  border-color: var(--accent);
+  background: rgba(230, 190, 122, 0.15);
+  font-weight: 700;
+}
+
 .hud-panel {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 12px;
+  justify-content: flex-start;
+  gap: 11px;
   min-height: 0;
   overflow-y: auto;
   padding-right: 2px;

@@ -1,4 +1,4 @@
-// Shared Chinese Checkers (中国跳棋) Board Geometry, Rules, Pathfinding & AI
+// Shared Chinese Checkers (中国跳棋) Board Geometry, 2/3/4/6-Player Rules, Pathfinding & AI
 // Compatible with both Node.js ESM and Browser ESM.
 
 export const DIRS = [
@@ -28,18 +28,46 @@ export function isValidCell(q, r) {
   );
 }
 
-// Which triangle camp a hole belongs to (null if central hexagon)
-// Camps: 'bottom' (Player 1 start, r > 4), 'top' (Player 2 start, r < -4),
-// plus the 4 decorative side camps for authentic star painting.
+// 6 Triangle Camps around the star (clockwise starting from 6 o'clock / South)
 export function getCamp(q, r) {
   const s = -q - r;
-  if (r > 4) return 'bottom';      // P1 home
-  if (r < -4) return 'top';        // P2 home
-  if (q > 4) return 'topRight';
-  if (q < -4) return 'bottomLeft';
-  if (s > 4) return 'topLeft';
-  if (s < -4) return 'bottomRight';
+  if (r > 4) return 'bottom';      // 6 o'clock
+  if (q < -4) return 'bottomLeft'; // 8 o'clock
+  if (s > 4) return 'topLeft';     // 10 o'clock
+  if (r < -4) return 'top';        // 12 o'clock
+  if (q > 4) return 'topRight';    // 2 o'clock
+  if (s < -4) return 'bottomRight';// 4 o'clock
   return null;
+}
+
+// Metadata for all 6 star triangles (exact apex coords, opposite target camp, screen angle for auto-orientation)
+// Rotation angle needed to bring this camp to the BOTTOM (6 o'clock) of the viewer's screen!
+export const CAMP_META = {
+  bottom:      { id: 'bottom',      opposite: 'top',         apex: { q: -4, r:  8 }, rotateToBottomDeg: 0,   defaultColor: 'ruby' },
+  bottomLeft:  { id: 'bottomLeft',  opposite: 'topRight',    apex: { q: -8, r:  4 }, rotateToBottomDeg: 300, defaultColor: 'amber' },
+  topLeft:     { id: 'topLeft',     opposite: 'bottomRight', apex: { q: -4, r: -4 }, rotateToBottomDeg: 240, defaultColor: 'emerald' },
+  top:         { id: 'top',         opposite: 'bottom',      apex: { q:  4, r: -8 }, rotateToBottomDeg: 180, defaultColor: 'sapphire' },
+  topRight:    { id: 'topRight',    opposite: 'bottomLeft',  apex: { q:  8, r: -4 }, rotateToBottomDeg: 120, defaultColor: 'amethyst' },
+  bottomRight: { id: 'bottomRight', opposite: 'topLeft',     apex: { q:  4, r:  4 }, rotateToBottomDeg: 60,  defaultColor: 'pearl' },
+};
+
+// Official symmetric camp assignments for 2, 3, 4, and 6 players (clockwise turn order)
+export const PLAYER_COUNT_CAMPS = {
+  2: ['bottom', 'top'],
+  3: ['bottom', 'topLeft', 'topRight'],
+  4: ['bottomLeft', 'topLeft', 'topRight', 'bottomRight'],
+  6: ['bottom', 'bottomLeft', 'topLeft', 'top', 'topRight', 'bottomRight'],
+};
+
+export const VALID_PLAYER_COUNTS = [2, 3, 4, 6];
+
+export function normalizePlayerCount(n) {
+  const num = Number(n);
+  return VALID_PLAYER_COUNTS.includes(num) ? num : 2;
+}
+
+export function getCampsForPlayerCount(playerCount) {
+  return PLAYER_COUNT_CAMPS[normalizePlayerCount(playerCount)];
 }
 
 // Generate all 121 cells of the standard 6-pointed star
@@ -50,13 +78,7 @@ export function generateCells() {
     for (let q = -8; q <= 8; q++) {
       if (isValidCell(q, r)) {
         const key = keyOf(q, r);
-        const cell = {
-          q,
-          r,
-          s: -q - r,
-          key,
-          camp: getCamp(q, r),
-        };
+        const cell = { q, r, s: -q - r, key, camp: getCamp(q, r) };
         cells.push(cell);
         cellMap.set(key, cell);
       }
@@ -66,30 +88,43 @@ export function generateCells() {
 }
 
 export const BOARD = generateCells();
-export const P1_HOME = BOARD.cells.filter((c) => c.camp === 'bottom').map((c) => c.key);
-export const P2_HOME = BOARD.cells.filter((c) => c.camp === 'top').map((c) => c.key);
 
-// P1 starts at bottom (r > 4), target is top (r < -4)
-// P2 starts at top (r < -4), target is bottom (r > 4)
-export const TARGET_KEYS = {
-  1: new Set(P2_HOME),
-  2: new Set(P1_HOME),
-};
+// Precompute cell keys for each of the 6 camps
+export const CAMP_KEYS = {};
+export const CAMP_KEY_SETS = {};
+for (const campId of Object.keys(CAMP_META)) {
+  const keys = BOARD.cells.filter((c) => c.camp === campId).map((c) => c.key);
+  CAMP_KEYS[campId] = keys;
+  CAMP_KEY_SETS[campId] = new Set(keys);
+}
 
-export const HOME_KEYS = {
-  1: new Set(P1_HOME),
-  2: new Set(P2_HOME),
-};
+// Get slot -> homeCamp and slot -> targetCamp maps for a given player count
+export function getSlotCamps(playerCount = 2) {
+  const camps = getCampsForPlayerCount(playerCount);
+  const homeCamp = {};
+  const targetCamp = {};
+  camps.forEach((campId, idx) => {
+    const slot = idx + 1;
+    homeCamp[slot] = campId;
+    targetCamp[slot] = CAMP_META[campId].opposite;
+  });
+  return { homeCamp, targetCamp, camps };
+}
 
-export function createInitialPieces() {
+export function createInitialPieces(playerCount = 2) {
+  const camps = getCampsForPlayerCount(playerCount);
   const pieces = {};
-  for (const k of P1_HOME) pieces[k] = 1;
-  for (const k of P2_HOME) pieces[k] = 2;
+  camps.forEach((campId, idx) => {
+    const slot = idx + 1;
+    for (const k of CAMP_KEYS[campId]) {
+      pieces[k] = slot;
+    }
+  });
   return pieces;
 }
 
 // Compute all valid moves for a piece at `startKey`.
-// Returns a Map<destKey, { path: string[], isJump: boolean, hops: number }>
+// Returns Map<destKey, { path: string[], isJump: boolean, hops: number }>
 export function getValidMoves(pieces, startKey, superJump = false) {
   const results = new Map();
   if (!pieces[startKey]) return results;
@@ -98,9 +133,7 @@ export function getValidMoves(pieces, startKey, superJump = false) {
 
   // 1. Single adjacent step
   for (const [dq, dr] of DIRS) {
-    const nq = sq + dq;
-    const nr = sr + dr;
-    const nk = keyOf(nq, nr);
+    const nk = keyOf(sq + dq, sr + dr);
     if (BOARD.cellMap.has(nk) && !pieces[nk]) {
       results.set(nk, { path: [startKey, nk], isJump: false, hops: 0 });
     }
@@ -118,10 +151,7 @@ export function getValidMoves(pieces, startKey, superJump = false) {
 
     for (const [dq, dr] of DIRS) {
       if (!superJump) {
-        // Classic adjacent jump: over neighbor at step 1 to empty hole at step 2
-        const mq = curr.q + dq;
-        const mr = curr.r + dr;
-        const mk = keyOf(mq, mr);
+        const mk = keyOf(curr.q + dq, curr.r + dr);
         if (!isOccupied(mk)) continue;
 
         const lq = curr.q + 2 * dq;
@@ -135,15 +165,11 @@ export function getValidMoves(pieces, startKey, superJump = false) {
           queue.push({ q: lq, r: lr, path: nextPath });
         }
       } else {
-        // Symmetric Super Jump (对称长跳):
-        // Scan along direction until first occupied piece at distance k >= 1.
-        // Then verify holes at k+1 .. 2k-1 are empty and hole at 2k is valid & empty.
+        // Symmetric Super Jump (对称长跳)
         let dist = 1;
         let pivotDist = -1;
         while (true) {
-          const cq = curr.q + dq * dist;
-          const cr = curr.r + dr * dist;
-          const ck = keyOf(cq, cr);
+          const ck = keyOf(curr.q + dq * dist, curr.r + dr * dist);
           if (!BOARD.cellMap.has(ck)) break;
           if (isOccupied(ck)) {
             pivotDist = dist;
@@ -155,9 +181,7 @@ export function getValidMoves(pieces, startKey, superJump = false) {
         if (pivotDist > 0) {
           let blocked = false;
           for (let step = pivotDist + 1; step <= pivotDist * 2; step++) {
-            const cq = curr.q + dq * step;
-            const cr = curr.r + dr * step;
-            const ck = keyOf(cq, cr);
+            const ck = keyOf(curr.q + dq * step, curr.r + dr * step);
             if (!BOARD.cellMap.has(ck) || isOccupied(ck)) {
               blocked = true;
               break;
@@ -182,113 +206,121 @@ export function getValidMoves(pieces, startKey, superJump = false) {
   return results;
 }
 
-export function countInTarget(pieces, player) {
+export function countInTarget(pieces, slot, playerCount = 2) {
+  const { targetCamp } = getSlotCamps(playerCount);
+  const campId = targetCamp[slot];
+  if (!campId) return 0;
   let count = 0;
-  for (const k of TARGET_KEYS[player]) {
-    if (pieces[k] === player) count++;
+  for (const k of CAMP_KEYS[campId]) {
+    if (pieces[k] === slot) count++;
   }
   return count;
 }
 
-export function checkWinner(pieces) {
-  if (countInTarget(pieces, 1) === 10) return 1;
-  if (countInTarget(pieces, 2) === 10) return 2;
+export function checkWinner(pieces, playerCount = 2) {
+  const count = normalizePlayerCount(playerCount);
+  for (let slot = 1; slot <= count; slot++) {
+    if (countInTarget(pieces, slot, count) === 10) return slot;
+  }
   return 0;
 }
 
 export function applyMove(pieces, fromKey, toKey) {
   const next = { ...pieces };
-  const player = next[fromKey];
+  const owner = next[fromKey];
   delete next[fromKey];
-  next[toKey] = player;
+  next[toKey] = owner;
   return next;
 }
 
-// Hex distance to the target apex for heuristic evaluation
-// P1 targets top tip (q=4, r=-8), P2 targets bottom tip (q=-4, r=8)
+// ============================================================
+// Universal 6-Direction Heuristic AI (Works for all 2/3/4/6 camps!)
+// ============================================================
 function hexDist(q1, r1, q2, r2) {
   const s1 = -q1 - r1;
   const s2 = -q2 - r2;
   return Math.max(Math.abs(q1 - q2), Math.abs(r1 - r2), Math.abs(s1 - s2));
 }
 
-function evaluateBoard(pieces, player) {
-  const targetTip = player === 1 ? { q: 4, r: -8 } : { q: -4, r: 8 };
-  const targetSet = TARGET_KEYS[player];
+function axialToUnitVec(q, r) {
+  return { x: q + r * 0.5, y: r * (Math.sqrt(3) / 2) };
+}
+
+function progressAlongCampAxis(q, r, targetCampId) {
+  const apex = CAMP_META[targetCampId].apex;
+  const tv = axialToUnitVec(apex.q, apex.r);
+  const tLen = Math.hypot(tv.x, tv.y) || 1;
+  const ux = tv.x / tLen;
+  const uy = tv.y / tLen;
+  const pv = axialToUnitVec(q, r);
+  const forward = pv.x * ux + pv.y * uy;
+  const lateral = Math.abs(pv.x * (-uy) + pv.y * ux);
+  return { forward, lateral, distToTip: hexDist(q, r, apex.q, apex.r) };
+}
+
+function evaluateBoard(pieces, slot, playerCount = 2) {
+  const { targetCamp } = getSlotCamps(playerCount);
+  const tCamp = targetCamp[slot];
+  const targetSet = CAMP_KEY_SETS[tCamp];
   let score = 0;
 
   for (const [k, owner] of Object.entries(pieces)) {
-    if (owner !== player) continue;
+    if (owner !== slot) continue;
     const { q, r } = parseKey(k);
-    // Vertical progress along r axis (for P1: r goes +8 -> -8; for P2: r goes -8 -> +8)
-    const forward = player === 1 ? -r : r;
-    const distToTip = hexDist(q, r, targetTip.q, targetTip.r);
-    // Lateral centering (keep pieces close to central spine q + r/2 == 0 to maximize jump bridges)
-    const lateral = Math.abs(q + r * 0.5);
+    const { forward, lateral, distToTip } = progressAlongCampAxis(q, r, tCamp);
 
-    score += forward * 14 - distToTip * 4 - lateral * 1.4;
+    score += forward * 14 - distToTip * 4.2 - lateral * 1.3;
     if (targetSet.has(k)) {
-      score += 22;
-      // Extra reward for filling deeper slots in target triangle first
-      score += (Math.abs(r) - 4) * 5;
+      score += 24;
+      // Reward filling deeper slots closer to the target apex first
+      score += Math.max(0, 4 - distToTip) * 5.5;
     }
   }
   return score;
 }
 
-// Smart AI move chooser (1-ply lookahead with anti-straggler & jump-bridge bonus)
-export function chooseBestAiMove(pieces, aiPlayer, superJump = false, recentMoves = []) {
+export function chooseBestAiMove(pieces, aiSlot, superJump = false, recentMoves = [], playerCount = 2) {
+  const { targetCamp } = getSlotCamps(playerCount);
+  const tCamp = targetCamp[aiSlot];
+  if (!tCamp) return null;
+
   const myKeys = Object.entries(pieces)
-    .filter(([, owner]) => owner === aiPlayer)
+    .filter(([, owner]) => owner === aiSlot)
     .map(([k]) => k);
 
   let bestMove = null;
   let bestScore = -Infinity;
 
-  // Find the most lagging piece to avoid leaving a single piece stranded behind
-  let worstProgress = Infinity;
+  // Identify most lagging marble to prevent stranding pieces behind
+  let worstForward = Infinity;
   for (const k of myKeys) {
-    const { r } = parseKey(k);
-    const prog = aiPlayer === 1 ? -r : r;
-    if (prog < worstProgress) worstProgress = prog;
+    const { q, r } = parseKey(k);
+    const { forward } = progressAlongCampAxis(q, r, tCamp);
+    if (forward < worstForward) worstForward = forward;
   }
 
-  const recentSet = new Set(recentMoves.slice(-6).map((m) => `${m.from}->${m.to}`));
+  const recentSet = new Set(recentMoves.slice(-10).map((m) => `${m.from}->${m.to}`));
 
   for (const fromKey of myKeys) {
     const moves = getValidMoves(pieces, fromKey, superJump);
-    const { r: fr } = parseKey(fromKey);
-    const fromProg = aiPlayer === 1 ? -fr : fr;
-    const isStraggler = fromProg <= worstProgress + 1;
+    const { q: fq, r: fr } = parseKey(fromKey);
+    const fromProg = progressAlongCampAxis(fq, fr, tCamp).forward;
+    const isStraggler = fromProg <= worstForward + 1.2;
 
     for (const [toKey, info] of moves.entries()) {
       const nextPieces = applyMove(pieces, fromKey, toKey);
 
-      // Immediate win check
-      if (checkWinner(nextPieces) === aiPlayer) {
+      if (checkWinner(nextPieces, playerCount) === aiSlot) {
         return { from: fromKey, to: toKey, path: info.path, isJump: info.isJump };
       }
 
-      let score = evaluateBoard(nextPieces, aiPlayer);
+      let score = evaluateBoard(nextPieces, aiSlot, playerCount);
 
-      // Bonus for advancing lagging pieces
-      const { r: tr } = parseKey(toKey);
-      const gain = (aiPlayer === 1 ? -tr : tr) - fromProg;
-      if (isStraggler && gain > 0) {
-        score += gain * 4.5;
-      }
-
-      // Slight preference for multi-hop jumps when progress is similar
-      if (info.hops >= 2 && gain > 0) {
-        score += info.hops * 1.2;
-      }
-
-      // Avoid ping-ponging back and forth
-      if (recentSet.has(`${toKey}->${fromKey}`)) {
-        score -= 25;
-      }
-
-      // Tiny randomness among near-ties so games feel lively
+      const { q: tq, r: tr } = parseKey(toKey);
+      const gain = progressAlongCampAxis(tq, tr, tCamp).forward - fromProg;
+      if (isStraggler && gain > 0) score += gain * 4.5;
+      if (info.hops >= 2 && gain > 0) score += info.hops * 1.25;
+      if (recentSet.has(`${toKey}->${fromKey}`)) score -= 28;
       score += (Math.random() - 0.5) * 0.8;
 
       if (score > bestScore) {

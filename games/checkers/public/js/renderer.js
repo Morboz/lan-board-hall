@@ -208,8 +208,9 @@ export class BoardRenderer {
     this.spacing = 32;
 
     this.themeId = 'walnut';
-    this.flipped = false; // If true, rotate board 180° so Player 2 plays from the bottom!
-    this.playerColors = { 1: 'ruby', 2: 'sapphire' };
+    this.rotationDeg = 0; // Supports 0, 60, 120, 180, 240, 300 so ANY of the 6 players plays from the bottom!
+    this.playerColors = { 1: 'ruby', 2: 'sapphire', 3: 'emerald', 4: 'amber', 5: 'amethyst', 6: 'pearl' };
+    this.campColors = { bottom: 'ruby', top: 'sapphire' };
 
     // Cached static board layer
     this.boardCache = document.createElement('canvas');
@@ -278,17 +279,34 @@ export class BoardRenderer {
     }
   }
 
-  setFlipped(flipped) {
-    if (this.flipped !== Boolean(flipped)) {
-      this.flipped = Boolean(flipped);
+  setRotation(deg) {
+    const norm = ((Number(deg) || 0) % 360 + 360) % 360;
+    if (this.rotationDeg !== norm) {
+      this.rotationDeg = norm;
       this.cacheDirty = true;
     }
   }
 
-  setPlayerColors(p1Color, p2Color) {
-    if (this.playerColors[1] !== p1Color || this.playerColors[2] !== p2Color) {
-      this.playerColors[1] = MARBLE_STYLES[p1Color] ? p1Color : 'ruby';
-      this.playerColors[2] = MARBLE_STYLES[p2Color] ? p2Color : 'sapphire';
+  setPlayerColors(colorMap, campColorMap = null) {
+    const nextPlayers = { ...this.playerColors };
+    let changed = false;
+    for (const [slot, cid] of Object.entries(colorMap || {})) {
+      const valid = MARBLE_STYLES[cid] ? cid : 'ruby';
+      if (nextPlayers[slot] !== valid) {
+        nextPlayers[slot] = valid;
+        changed = true;
+      }
+    }
+    if (campColorMap) {
+      const prevSig = JSON.stringify(this.campColors);
+      const nextSig = JSON.stringify(campColorMap);
+      if (prevSig !== nextSig) {
+        this.campColors = { ...campColorMap };
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.playerColors = nextPlayers;
       this.cacheDirty = true;
     }
   }
@@ -307,15 +325,20 @@ export class BoardRenderer {
     this.hoverKey = key;
   }
 
-  // Convert axial (q, r) to pixel (x, y)
+  // Convert axial (q, r) to pixel (x, y) with 60°-step board perspective rotation
   cellToPixel(q, r) {
-    let lx = this.spacing * (q + r * 0.5);
-    let ly = this.spacing * (r * Math.sqrt(3) * 0.5);
-    if (this.flipped) {
-      lx = -lx;
-      ly = -ly;
+    const lx0 = this.spacing * (q + r * 0.5);
+    const ly0 = this.spacing * (r * Math.sqrt(3) * 0.5);
+    if (this.rotationDeg === 0) {
+      return { x: this.cx + lx0, y: this.cy + ly0 };
     }
-    return { x: this.cx + lx, y: this.cy + ly };
+    const rad = (this.rotationDeg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    return {
+      x: this.cx + (lx0 * cos - ly0 * sin),
+      y: this.cy + (lx0 * sin + ly0 * cos),
+    };
   }
 
   keyToPixel(key) {
@@ -587,75 +610,19 @@ export class BoardRenderer {
   }
 
   _drawCampTriangles(ctx, theme) {
-    // Each triangle defined by its 3 corner holes expanded slightly outward
-    const campDefs = [
-      {
-        camp: 'bottom',
-        corners: [
-          { q: -4, r: 8 },
-          { q: -4, r: 5 },
-          { q: -1, r: 5 },
-        ],
-        fill: MARBLE_STYLES[this.playerColors[1]].tint,
-        stroke: MARBLE_STYLES[this.playerColors[1]].ring,
-        active: true,
-      },
-      {
-        camp: 'top',
-        corners: [
-          { q: 4, r: -8 },
-          { q: 4, r: -5 },
-          { q: 1, r: -5 },
-        ],
-        fill: MARBLE_STYLES[this.playerColors[2]].tint,
-        stroke: MARBLE_STYLES[this.playerColors[2]].ring,
-        active: true,
-      },
-      {
-        camp: 'topRight',
-        corners: [
-          { q: 8, r: -4 },
-          { q: 5, r: -4 },
-          { q: 5, r: -1 },
-        ],
-        fill: theme.sideCampFill,
-        active: false,
-      },
-      {
-        camp: 'bottomLeft',
-        corners: [
-          { q: -8, r: 4 },
-          { q: -5, r: 4 },
-          { q: -5, r: 1 },
-        ],
-        fill: theme.sideCampFill,
-        active: false,
-      },
-      {
-        camp: 'topLeft',
-        corners: [
-          { q: -4, r: -4 },
-          { q: -1, r: -4 },
-          { q: -4, r: -1 },
-        ],
-        fill: theme.sideCampFill,
-        active: false,
-      },
-      {
-        camp: 'bottomRight',
-        corners: [
-          { q: 4, r: 4 },
-          { q: 1, r: 4 },
-          { q: 4, r: 1 },
-        ],
-        fill: theme.sideCampFill,
-        active: false,
-      },
+    const campGeoms = [
+      { camp: 'bottom',      corners: [{ q: -4, r:  8 }, { q: -4, r:  5 }, { q: -1, r:  5 }] },
+      { camp: 'top',         corners: [{ q:  4, r: -8 }, { q:  4, r: -5 }, { q:  1, r: -5 }] },
+      { camp: 'topRight',    corners: [{ q:  8, r: -4 }, { q:  5, r: -4 }, { q:  5, r: -1 }] },
+      { camp: 'bottomLeft',  corners: [{ q: -8, r:  4 }, { q: -5, r:  4 }, { q: -5, r:  1 }] },
+      { camp: 'topLeft',     corners: [{ q: -4, r: -4 }, { q: -1, r: -4 }, { q: -4, r: -1 }] },
+      { camp: 'bottomRight', corners: [{ q:  4, r:  4 }, { q:  1, r:  4 }, { q:  4, r:  1 }] },
     ];
 
-    for (const def of campDefs) {
-      const pts = def.corners.map((c) => this.cellToPixel(c.q, c.r));
-      // Expand triangle gently from its centroid so it frames the 10 holes cleanly
+    for (const geom of campGeoms) {
+      const colorId = this.campColors[geom.camp];
+      const style = colorId ? MARBLE_STYLES[colorId] : null;
+      const pts = geom.corners.map((c) => this.cellToPixel(c.q, c.r));
       const mx = (pts[0].x + pts[1].x + pts[2].x) / 3;
       const my = (pts[0].y + pts[1].y + pts[2].y) / 3;
       const expanded = pts.map((p) => {
@@ -670,10 +637,10 @@ export class BoardRenderer {
 
       ctx.save();
       traceRoundedPolygon(ctx, expanded, this.spacing * 0.34);
-      ctx.fillStyle = def.fill;
+      ctx.fillStyle = style ? style.tint : theme.sideCampFill;
       ctx.fill();
-      if (def.active) {
-        ctx.strokeStyle = def.stroke;
+      if (style) {
+        ctx.strokeStyle = style.ring;
         ctx.globalAlpha = 0.42;
         ctx.lineWidth = Math.max(1.2, this.spacing * 0.048);
         ctx.stroke();
@@ -924,15 +891,18 @@ export class BoardRenderer {
     // 6. Landing ripples
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const rp = this.ripples[i];
-      const t = (now - rp.start) / rp.dur;
-      if (t >= 1) {
+      const rawT = (now - rp.start) / rp.dur;
+      if (rawT < 0) continue;
+      if (rawT >= 1) {
         this.ripples.splice(i, 1);
         continue;
       }
+      const t = Math.min(1, rawT);
       const ease = 1 - Math.pow(1 - t, 3);
+      const rad = Math.max(0.5, rp.maxR * ease);
       ctx.save();
       ctx.beginPath();
-      ctx.arc(rp.x, rp.y, rp.maxR * ease, 0, Math.PI * 2);
+      ctx.arc(rp.x, rp.y, rad, 0, Math.PI * 2);
       ctx.strokeStyle = rp.color;
       ctx.globalAlpha = (1 - t) * 0.75;
       ctx.lineWidth = Math.max(1, 2.8 * (1 - t));
@@ -982,19 +952,21 @@ export class BoardRenderer {
     // 9. Sparkle Particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i];
-      const t = (now - pt.start) / pt.dur;
-      if (t >= 1) {
+      const rawT = (now - pt.start) / pt.dur;
+      if (rawT < 0) continue;
+      if (rawT >= 1) {
         this.particles.splice(i, 1);
         continue;
       }
-      const dt = (now - pt.start) / 1000;
+      const t = Math.min(1, rawT);
+      const dt = Math.max(0, (now - pt.start) / 1000);
       const px = pt.x + pt.vx * dt * (1 - t * 0.35);
       const py = pt.y + pt.vy * dt * (1 - t * 0.35) + 18 * dt * dt;
       ctx.save();
       ctx.globalAlpha = 1 - t;
       ctx.fillStyle = pt.color;
       ctx.beginPath();
-      ctx.arc(px, py, pt.size * (1 - t * 0.4), 0, Math.PI * 2);
+      ctx.arc(px, py, Math.max(0.5, pt.size * (1 - t * 0.4)), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }

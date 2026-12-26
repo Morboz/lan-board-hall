@@ -1,4 +1,7 @@
 import {
+  CAMP_META,
+  normalizePlayerCount,
+  getSlotCamps,
   createInitialPieces,
   getValidMoves,
   applyMove,
@@ -11,10 +14,6 @@ import { sound } from './audio.js';
 import { renderQrSvg } from './qrcode.js';
 
 const BASE_PATH = window.location.pathname.replace(/\/index\.html$/, '').replace(/\/$/, '');
-
-// ============================================================
-// DOM References
-// ============================================================
 const $ = (id) => document.getElementById(id);
 
 const canvas = $('board-canvas');
@@ -34,26 +33,10 @@ const els = {
   turnBanner: $('turn-banner'),
   turnDot: $('turn-dot'),
   turnText: $('turn-text'),
-  emoteTop: $('emote-top'),
-  emoteBottom: $('emote-bottom'),
+  emoteBubble: $('emote-bubble'),
 
-  cardTop: $('card-top'),
-  badgeTop: $('badge-top'),
-  nameTop: $('name-top'),
-  connTop: $('conn-top'),
-  roleTop: $('role-top'),
-  tagTop: $('tag-top'),
-  progTop: $('prog-top'),
-  scoreTop: $('score-top'),
-
-  cardBottom: $('card-bottom'),
-  badgeBottom: $('badge-bottom'),
-  nameBottom: $('name-bottom'),
-  connBottom: $('conn-bottom'),
-  roleBottom: $('role-bottom'),
-  tagBottom: $('tag-bottom'),
-  progBottom: $('prog-bottom'),
-  scoreBottom: $('score-bottom'),
+  playersList: $('players-list'),
+  btnFillAi: $('btn-fill-ai'),
 
   invitePanel: $('invite-panel'),
   inviteCode: $('invite-code'),
@@ -93,36 +76,39 @@ const els = {
   victoryTitle: $('victory-title'),
   victorySub: $('victory-sub'),
   victoryStats: $('victory-stats'),
+  victoryRanks: $('victory-ranks'),
   btnRematch: $('btn-rematch'),
   btnVictoryLobby: $('btn-victory-lobby'),
 
   toast: $('toast'),
 };
 
-// ============================================================
-// Application State
-// ============================================================
+const ALL_COLOR_IDS = Object.keys(MARBLE_STYLES);
+
 const app = {
-  mode: 'idle', // 'idle' | 'lan' | 'local2p' | 'ai'
+  mode: 'idle', // 'idle' | 'lan' | 'local' | 'ai'
   lanBaseUrl: window.location.origin,
-  lanUrls: [],
 
   // Lobby form state
+  createCount: 2,
   createColor: 'ruby',
   createSuperJump: false,
   joinColor: 'sapphire',
+  localCount: 2,
   localSuperJump: false,
 
   // Active match state
   roomCode: null,
+  maxPlayers: 2,
+  ready: true,
   mySlot: 1,
   token: sessionStorage.getItem('cc_token') || '',
   superJump: false,
   players: {
-    1: { slot: 1, name: '玩家一', color: 'ruby', connected: true, inTarget: 0 },
-    2: { slot: 2, name: '玩家二', color: 'sapphire', connected: true, inTarget: 0 },
+    1: { slot: 1, name: '玩家一', color: 'ruby', connected: true, isAi: false },
+    2: { slot: 2, name: '玩家二', color: 'sapphire', connected: true, isAi: false },
   },
-  pieces: createInitialPieces(),
+  pieces: createInitialPieces(2),
   turn: 1,
   winner: 0,
   moveCount: 0,
@@ -135,13 +121,12 @@ const app = {
   selectedKey: null,
   validMoves: new Map(),
   isAnimating: false,
-  flipped: false,
+  rotationDeg: 0,
   showHints: true,
   inviteManuallyOpen: false,
   lastAnimatedMoveId: 0,
   aiTimer: null,
 
-  // WebSocket
   ws: null,
   wsReady: false,
   wsQueue: [],
@@ -158,13 +143,12 @@ function showToast(msg, duration = 2400) {
   toastTimer = setTimeout(() => els.toast.classList.add('hidden'), duration);
 }
 
-const emoteTimers = { top: null, bottom: null };
-function showEmoteBubble(position, text) {
-  const el = position === 'top' ? els.emoteTop : els.emoteBottom;
-  el.textContent = text;
-  el.classList.remove('hidden');
-  clearTimeout(emoteTimers[position]);
-  emoteTimers[position] = setTimeout(() => el.classList.add('hidden'), 2600);
+let emoteTimer = null;
+function showEmoteBubble(senderName, text) {
+  els.emoteBubble.textContent = `${senderName}：${text}`;
+  els.emoteBubble.classList.remove('hidden');
+  clearTimeout(emoteTimer);
+  emoteTimer = setTimeout(() => els.emoteBubble.classList.add('hidden'), 2600);
 }
 
 function marbleGradientCss(colorId) {
@@ -191,35 +175,34 @@ function buildColorPicker(container, selectedId, onChange) {
   }
 }
 
-// ============================================================
-// Board Resize & Renderer Sync
-// ============================================================
 function resizeBoard() {
   const rect = boardWrap.getBoundingClientRect();
-  if (rect.width > 0 && rect.height > 0) {
-    renderer.resize(rect.width, rect.height);
-  }
+  if (rect.width > 0 && rect.height > 0) renderer.resize(rect.width, rect.height);
 }
-
-const resizeObserver = new ResizeObserver(() => resizeBoard());
-resizeObserver.observe(boardWrap);
+new ResizeObserver(resizeBoard).observe(boardWrap);
 window.addEventListener('resize', resizeBoard);
 
 function canUserActNow() {
-  if (app.isAnimating || app.winner !== 0) return false;
-  if (app.mode === 'lan') {
-    return Boolean(app.players[1] && app.players[2] && app.turn === app.mySlot);
-  }
-  if (app.mode === 'local2p') return true;
+  if (app.isAnimating || app.winner !== 0 || app.mode === 'idle') return false;
+  if (app.mode === 'lan') return app.ready && app.turn === app.mySlot;
+  if (app.mode === 'local') return true;
   if (app.mode === 'ai') return app.turn === 1;
   return false;
 }
 
 function syncRenderer() {
-  const p1Color = app.players[1]?.color || 'ruby';
-  const p2Color = app.players[2]?.color || 'sapphire';
-  renderer.setPlayerColors(p1Color, p2Color);
-  renderer.setFlipped(app.flipped);
+  const { homeCamp } = getSlotCamps(app.maxPlayers);
+  const slotColors = {};
+  const campColors = {};
+  for (let s = 1; s <= app.maxPlayers; s++) {
+    const campId = homeCamp[s];
+    const col = app.players[s]?.color || CAMP_META[campId]?.defaultColor || ALL_COLOR_IDS[(s - 1) % 6];
+    slotColors[s] = col;
+    if (campId) campColors[campId] = col;
+  }
+
+  renderer.setPlayerColors(slotColors, campColors);
+  renderer.setRotation(app.rotationDeg);
   renderer.setState({
     pieces: app.pieces,
     selectedKey: app.selectedKey,
@@ -237,127 +220,106 @@ function updateInvitePanel() {
     els.btnInviteToggle.classList.add('hidden');
     return;
   }
-
   els.btnInviteToggle.classList.remove('hidden');
-  const waitingForOpponent = !app.players[1] || !app.players[2];
-  const shouldShow = waitingForOpponent || app.inviteManuallyOpen;
-  els.invitePanel.classList.toggle('hidden', !shouldShow);
+  els.invitePanel.classList.toggle('hidden', !(!app.ready || app.inviteManuallyOpen));
 
   const inviteUrl = `${app.lanBaseUrl}${BASE_PATH}/?room=${app.roomCode}`;
   els.inviteCode.textContent = app.roomCode;
   els.inviteUrl.value = inviteUrl;
-
   try {
-    els.qrBox.innerHTML = renderQrSvg(inviteUrl, {
-      fg: '#23170e',
-      bg: '#fffaf0',
-      size: 136,
-    });
+    els.qrBox.innerHTML = renderQrSvg(inviteUrl, { fg: '#23170e', bg: '#fffaf0', size: 130 });
   } catch {
     els.qrBox.innerHTML = '';
   }
 }
 
 function syncHud() {
-  // Decide which player goes on bottom vs top card based on board flip
-  // When not flipped: P1 is bottom, P2 is top. When flipped: P2 is bottom, P1 is top.
-  const bottomSlot = app.flipped ? 2 : 1;
-  const topSlot = app.flipped ? 1 : 2;
+  const { homeCamp } = getSlotCamps(app.maxPlayers);
 
-  const renderPlayerCard = (slot, isTop) => {
-    const p = app.players[slot];
-    const card = isTop ? els.cardTop : els.cardBottom;
-    const badge = isTop ? els.badgeTop : els.badgeBottom;
-    const nameEl = isTop ? els.nameTop : els.nameBottom;
-    const connEl = isTop ? els.connTop : els.connBottom;
-    const roleEl = isTop ? els.roleTop : els.roleBottom;
-    const tagEl = isTop ? els.tagTop : els.tagBottom;
-    const progEl = isTop ? els.progTop : els.progBottom;
-    const scoreEl = isTop ? els.scoreTop : els.scoreBottom;
+  // Render dynamic player list (2 / 3 / 4 / 6 seats)
+  els.playersList.innerHTML = '';
+  for (let s = 1; s <= app.maxPlayers; s++) {
+    const p = app.players[s];
+    const campId = homeCamp[s];
+    const colId = p?.color || CAMP_META[campId]?.defaultColor || ALL_COLOR_IDS[(s - 1) % 6];
+    const style = MARBLE_STYLES[colId] || MARBLE_STYLES.ruby;
+    const inTarget = countInTarget(app.pieces, s, app.maxPlayers);
+    const isMe = app.mode === 'lan' ? s === app.mySlot : app.mode === 'ai' ? s === 1 : false;
+    const isTurn = app.mode !== 'idle' && app.ready && app.winner === 0 && app.turn === s;
 
-    const fallbackColor = slot === 1 ? 'ruby' : 'sapphire';
-    const colorId = p?.color || fallbackColor;
-    const style = MARBLE_STYLES[colorId] || MARBLE_STYLES.ruby;
+    const row = document.createElement('div');
+    row.className = `p-row${isTurn ? ' active-turn' : ''}`;
 
-    badge.style.background = marbleGradientCss(colorId);
-    progEl.style.background = `linear-gradient(90deg, ${style.mid}, ${style.bright})`;
+    const label = p
+      ? `${p.name}${isMe ? ' (我)' : ''}${p.isAi ? ' [AI]' : ''}`
+      : `空位 ${s}（等待加入…）`;
 
-    if (!p) {
-      nameEl.textContent = '等待对手加入…';
-      connEl.className = 'conn-dot waiting';
-      roleEl.textContent = isTop ? '上方阵营 · 待加入' : '下方阵营 · 待加入';
-      tagEl.classList.add('hidden');
-      progEl.style.width = '0%';
-      scoreEl.textContent = '0/10';
-      card.classList.remove('active-turn');
-      return;
-    }
+    row.innerHTML = `
+      <div class="p-row-top">
+        <div class="marble-badge" style="background:${marbleGradientCss(colId)}"></div>
+        <div class="player-meta">
+          <div class="player-name-row">
+            <span class="player-name">${label}</span>
+            <span class="conn-dot ${p ? (p.connected ? 'online' : 'waiting') : 'waiting'}"></span>
+          </div>
+        </div>
+        ${isTurn ? `<span class="turn-tag">${isMe || app.mode === 'local' ? '请落子' : '思考中'}</span>` : ''}
+      </div>
+      <div class="progress-row">
+        <div class="progress-track">
+          <div class="progress-fill" style="width:${inTarget * 10}%;background:linear-gradient(90deg,${style.mid},${style.bright})"></div>
+        </div>
+        <span class="progress-num">${inTarget}/10</span>
+      </div>
+    `;
+    els.playersList.appendChild(row);
+  }
 
-    const inTarget = countInTarget(app.pieces, slot);
-    const isMe = app.mode === 'lan' && slot === app.mySlot;
-    nameEl.textContent = isMe ? `${p.name} (我)` : p.name;
-    connEl.className = `conn-dot ${p.connected ? 'online' : 'waiting'}`;
-    roleEl.textContent = `${isTop ? '上方阵营' : '下方阵营'} · ${style.label}`;
-    progEl.style.width = `${inTarget * 10}%`;
-    scoreEl.textContent = `${inTarget}/10`;
+  // Host AI-fill button for multi-player LAN rooms when seats are open
+  const canFillAi = app.mode === 'lan' && !app.ready && app.mySlot === 1;
+  els.btnFillAi.classList.toggle('hidden', !canFillAi);
 
-    const isTurn = app.mode !== 'idle' && app.winner === 0 && app.turn === slot && Boolean(app.players[1] && app.players[2]);
-    card.classList.toggle('active-turn', isTurn);
-    tagEl.classList.toggle('hidden', !isTurn);
-    tagEl.textContent = isMe || app.mode === 'local2p' ? '请落子' : '思考中';
-  };
-
-  renderPlayerCard(topSlot, true);
-  renderPlayerCard(bottomSlot, false);
-
-  // Room pill & Match Stats
+  // Room pill & banner
   if (app.mode === 'idle') {
     els.roomPill.classList.add('hidden');
     els.turnBanner.classList.add('hidden');
     els.emoteBar.classList.add('hidden');
-    els.statMode.textContent = '大厅';
   } else {
     els.roomPill.classList.remove('hidden');
     els.turnBanner.classList.remove('hidden');
 
     if (app.mode === 'lan') {
-      els.roomPillText.textContent = `房间 ${app.roomCode}`;
-      els.statMode.textContent = '局域网联机';
+      els.roomPillText.textContent = `房间 ${app.roomCode} · ${app.maxPlayers}人`;
       els.emoteBar.classList.remove('hidden');
-    } else if (app.mode === 'local2p') {
-      els.roomPillText.textContent = '同屏双人';
-      els.statMode.textContent = '本地双人';
+    } else if (app.mode === 'local') {
+      els.roomPillText.textContent = `同屏 ${app.maxPlayers}人`;
       els.emoteBar.classList.add('hidden');
-    } else if (app.mode === 'ai') {
-      els.roomPillText.textContent = '人机对弈';
-      els.statMode.textContent = '人机练习';
+    } else {
+      els.roomPillText.textContent = `人机 ${app.maxPlayers}人`;
       els.emoteBar.classList.add('hidden');
     }
 
-    // Floating turn banner
-    const activePlayer = app.players[app.turn];
-    const activeColor = activePlayer?.color || (app.turn === 1 ? 'ruby' : 'sapphire');
-    els.turnDot.style.background = marbleGradientCss(activeColor);
+    const activeP = app.players[app.turn];
+    const activeCol = activeP?.color || ALL_COLOR_IDS[(app.turn - 1) % 6];
+    els.turnDot.style.background = marbleGradientCss(activeCol);
 
-    if (app.mode === 'lan' && (!app.players[1] || !app.players[2])) {
-      els.turnText.textContent = `等待对手加入房间 ${app.roomCode}…`;
+    if (app.mode === 'lan' && !app.ready) {
+      els.turnText.textContent = `等待玩家加入房间 ${app.roomCode}…`;
     } else if (app.winner) {
-      const wp = app.players[app.winner];
-      els.turnText.textContent = `${wp ? wp.name : `玩家${app.winner}`} 获胜！`;
-    } else if (app.mode === 'lan') {
+      els.turnText.textContent = `${app.players[app.winner]?.name || `玩家${app.winner}`} 率先归位获胜！`;
+    } else if (canUserActNow()) {
       els.turnText.textContent =
-        app.turn === app.mySlot
-          ? '轮到你走棋 · 点击琉璃珠'
-          : `等待 ${activePlayer?.name || '对手'} 走棋…`;
-    } else if (app.mode === 'ai') {
-      els.turnText.textContent = app.turn === 1 ? '轮到你走棋' : 'AI 正在思考…';
+        app.mode === 'local'
+          ? `轮到 ${activeP?.name || `玩家${app.turn}`} 走棋`
+          : '轮到你走棋 · 点击琉璃珠';
     } else {
-      els.turnText.textContent = `轮到 ${activePlayer?.name || `玩家${app.turn}`} 走棋`;
+      els.turnText.textContent = `等待 ${activeP?.name || `玩家${app.turn}`} 走棋…`;
     }
   }
 
   els.statRule.textContent = app.superJump ? '对称长跳' : '经典跳';
   els.statMoves.textContent = String(app.moveCount);
+  els.statMode.textContent = `${app.maxPlayers} 人局`;
 
   if (app.mode === 'lan') {
     els.btnUndo.disabled = !app.canUndo || app.winner !== 0;
@@ -366,7 +328,7 @@ function syncHud() {
   } else {
     els.btnUndo.disabled = app.history.length === 0 || app.winner !== 0 || app.isAnimating;
     els.btnUndo.textContent = '↶ 悔棋';
-    els.btnRestart.textContent = '↻ 重新开始';
+    els.btnRestart.textContent = '↻ 重开';
   }
 
   updateInvitePanel();
@@ -379,13 +341,29 @@ function showVictoryModal() {
     return;
   }
   const wp = app.players[app.winner];
-  const isMe = app.mode === 'lan' ? app.winner === app.mySlot : app.mode === 'ai' ? app.winner === 1 : true;
-  els.victoryTitle.textContent = isMe ? `${wp?.name || '你'} 赢了！` : `${wp?.name || '对手'} 获胜`;
-  els.victorySub.textContent = '全部 10 颗琉璃珠已优雅归位';
-  els.victoryStats.textContent = `本局共计 ${app.moveCount} 手 · ${app.superJump ? '对称长跳' : '经典跳'}`;
+  els.victoryTitle.textContent = `${wp?.name || `玩家${app.winner}`} 夺冠！`;
+  els.victorySub.textContent = '率先将全部 10 颗琉璃珠移入对角阵营';
+  els.victoryStats.textContent = `${app.maxPlayers} 人局 · 共计 ${app.moveCount} 手 · ${app.superJump ? '对称长跳' : '经典跳'}`;
+
+  // Ranked standings across all players
+  const rows = [];
+  for (let s = 1; s <= app.maxPlayers; s++) {
+    rows.push({
+      slot: s,
+      name: app.players[s]?.name || `玩家${s}`,
+      inTarget: countInTarget(app.pieces, s, app.maxPlayers),
+    });
+  }
+  rows.sort((a, b) => (b.slot === app.winner ? 99 : b.inTarget) - (a.slot === app.winner ? 99 : a.inTarget));
+  els.victoryRanks.innerHTML = rows
+    .map(
+      (r, idx) =>
+        `<div class="rank-row${idx === 0 ? ' first' : ''}"><span>#${idx + 1} ${r.name}</span><span>已归位 ${r.inTarget}/10</span></div>`
+    )
+    .join('');
 
   if (app.mode === 'lan' && app.rematchVotes.includes(app.mySlot)) {
-    els.btnRematch.textContent = '已发起再来一局，等待对手确认…';
+    els.btnRematch.textContent = '已发起再来一局，等待确认…';
   } else {
     els.btnRematch.textContent = '再来一局';
   }
@@ -393,7 +371,7 @@ function showVictoryModal() {
 }
 
 // ============================================================
-// WebSocket Connection & LAN Protocol
+// WebSocket LAN Sync
 // ============================================================
 function wsSend(obj) {
   if (app.ws && app.ws.readyState === WebSocket.OPEN) {
@@ -410,10 +388,7 @@ function connectWebSocket() {
 
   ws.addEventListener('open', () => {
     app.wsReady = true;
-    while (app.wsQueue.length > 0) {
-      ws.send(JSON.stringify(app.wsQueue.shift()));
-    }
-    // Auto-rejoin if we were in a room and lost connection briefly
+    while (app.wsQueue.length > 0) ws.send(JSON.stringify(app.wsQueue.shift()));
     if (app.mode === 'lan' && app.roomCode && app.token) {
       wsSend({ type: 'join_room', code: app.roomCode, token: app.token });
     }
@@ -421,11 +396,7 @@ function connectWebSocket() {
 
   ws.addEventListener('message', (ev) => {
     let msg;
-    try {
-      msg = JSON.parse(ev.data);
-    } catch {
-      return;
-    }
+    try { msg = JSON.parse(ev.data); } catch { return; }
     handleServerMessage(msg);
   });
 
@@ -444,19 +415,18 @@ function renderRoomsList(list) {
   for (const r of list) {
     const row = document.createElement('div');
     row.className = 'room-row';
+    const maxP = r.maxPlayers || 2;
     row.innerHTML = `
       <div class="room-row-info">
         <span class="room-row-title">房间 ${r.code} · ${r.hostName}</span>
-        <span class="room-row-sub">${r.superJump ? '对称长跳' : '经典跳'} · ${r.playersCount}/2 人</span>
+        <span class="room-row-sub">${maxP}人局 · ${r.superJump ? '对称长跳' : '经典跳'} · ${r.playersCount}/${maxP} 人</span>
       </div>
     `;
     const btn = document.createElement('button');
     btn.className = r.isFull ? 'btn-glass-sm' : 'btn-gold-sm';
     btn.textContent = r.isFull ? '已满' : '加入';
     btn.disabled = r.isFull;
-    btn.addEventListener('click', () => {
-      joinLanRoom(r.code);
-    });
+    btn.onclick = () => joinLanRoom(r.code);
     row.appendChild(btn);
     els.roomsList.appendChild(row);
   }
@@ -465,6 +435,8 @@ function renderRoomsList(list) {
 function applyRoomState(state, event = null) {
   app.mode = 'lan';
   app.roomCode = state.code;
+  app.maxPlayers = state.maxPlayers || 2;
+  app.ready = state.ready !== undefined ? state.ready : true;
   app.mySlot = state.mySlot;
   app.superJump = state.superJump;
   app.players = state.players;
@@ -477,7 +449,6 @@ function applyRoomState(state, event = null) {
   app.selectedKey = null;
   app.validMoves = new Map();
 
-  // Undo request toast handling
   if (state.undoRequest && state.undoRequest.bySlot !== app.mySlot) {
     const reqName = state.players[state.undoRequest.bySlot]?.name || '对手';
     els.undoToastText.textContent = `${reqName} 请求悔棋一步`;
@@ -486,36 +457,30 @@ function applyRoomState(state, event = null) {
     els.undoToast.classList.add('hidden');
   }
 
-  // Handle events
   if (event?.kind === 'player_joined' && event.slot !== app.mySlot) {
     sound.playJoin();
+    if (state.ready) app.inviteManuallyOpen = false;
+    showToast(`${state.players[event.slot]?.name || '玩家'} 已加入房间！`);
+  } else if (event?.kind === 'ai_filled') {
+    sound.playJoin();
     app.inviteManuallyOpen = false;
-    showToast(`${state.players[event.slot]?.name || '对手'} 已加入房间，对局开始！`);
-  } else if (event?.kind === 'player_reconnected' && event.slot !== app.mySlot) {
-    showToast(`${state.players[event.slot]?.name || '对手'} 已重新连接`);
-  } else if (event?.kind === 'player_disconnected' && event.slot !== app.mySlot) {
-    showToast('对手暂时断开连接，等待重连…');
-  } else if (event?.kind === 'player_left' && event.slot !== app.mySlot) {
-    showToast('对手离开了房间');
+    showToast('AI 已补位，全员就绪开战！');
   } else if (event?.kind === 'undo_accepted') {
-    showToast('已同意悔棋，恢复上一步');
+    showToast('已同意悔棋');
   } else if (event?.kind === 'undo_declined') {
     showToast('对方婉拒了悔棋请求');
   } else if (event?.kind === 'rematch_started') {
     app.lastAnimatedMoveId = 0;
     els.victoryOverlay.classList.add('hidden');
     sound.playJoin();
-    showToast('新一局开始！先手已轮换');
+    showToast('新一局开始，先手已轮换！');
   } else if (event?.kind === 'rematch_voted' && event.bySlot !== app.mySlot) {
-    showToast('对手请求再来一局！');
+    showToast('队友/对手发起再来一局');
   } else if (event?.kind === 'emote') {
     sound.playEmote();
-    const bottomSlot = app.flipped ? 2 : 1;
-    const pos = event.slot === bottomSlot ? 'bottom' : 'top';
-    showEmoteBubble(pos, event.text);
+    showEmoteBubble(state.players[event.slot]?.name || '棋友', event.text);
   }
 
-  // Animate new move smoothly if not yet animated
   if (event?.kind === 'move' && event.move && event.move.id !== app.lastAnimatedMoveId) {
     app.lastAnimatedMoveId = event.move.id;
     app.pieces = state.pieces;
@@ -540,11 +505,8 @@ function applyRoomState(state, event = null) {
 
   app.pieces = state.pieces;
   syncHud();
-  if (app.winner) {
-    showVictoryModal();
-  } else {
-    els.victoryOverlay.classList.add('hidden');
-  }
+  if (app.winner) showVictoryModal();
+  else els.victoryOverlay.classList.add('hidden');
 }
 
 function handleServerMessage(msg) {
@@ -553,24 +515,24 @@ function handleServerMessage(msg) {
     case 'rooms_list':
       renderRoomsList(msg.rooms);
       break;
-
-    case 'joined_room':
+    case 'joined_room': {
       app.token = msg.token;
       sessionStorage.setItem('cc_token', msg.token);
       sessionStorage.setItem('cc_room', msg.code);
-      // Automatically orient board so YOUR pieces start at the bottom!
-      app.flipped = msg.slot === 2;
+      // Automatically rotate board so YOUR camp sits cleanly at the bottom (6 o'clock)!
+      const maxP = msg.state.maxPlayers || 2;
+      const { homeCamp } = getSlotCamps(maxP);
+      const myCamp = homeCamp[msg.slot] || 'bottom';
+      app.rotationDeg = CAMP_META[myCamp]?.rotateToBottomDeg || 0;
       app.lastAnimatedMoveId = msg.state.lastMove?.id || 0;
       els.lobbyOverlay.classList.add('hidden');
       applyRoomState(msg.state, null);
-      // Update URL cleanly without reload so refresh keeps room
       window.history.replaceState({}, '', `${BASE_PATH}/?room=${msg.code}`);
       break;
-
+    }
     case 'room_state':
       applyRoomState(msg.state, msg.event);
       break;
-
     case 'left_room':
       app.mode = 'idle';
       app.roomCode = null;
@@ -580,7 +542,6 @@ function handleServerMessage(msg) {
       els.lobbyOverlay.classList.remove('hidden');
       syncHud();
       break;
-
     case 'error':
       showToast(msg.message || '操作失败', 2800);
       break;
@@ -588,18 +549,23 @@ function handleServerMessage(msg) {
 }
 
 // ============================================================
-// Local 2P & AI Match Engine
+// Local Multi-Player & Solo vs AI Engine (2 / 3 / 4 / 6 Players)
 // ============================================================
 function startLocalGame(vsAi) {
   clearTimeout(app.aiTimer);
   if (app.mode === 'lan') wsSend({ type: 'leave_room' });
 
-  app.mode = vsAi ? 'ai' : 'local2p';
+  const count = normalizePlayerCount(app.localCount);
+  const { homeCamp } = getSlotCamps(count);
+
+  app.mode = vsAi ? 'ai' : 'local';
   app.roomCode = null;
+  app.maxPlayers = count;
+  app.ready = true;
   app.mySlot = 1;
-  app.flipped = false;
+  app.rotationDeg = CAMP_META[homeCamp[1]]?.rotateToBottomDeg || 0;
   app.superJump = app.localSuperJump;
-  app.pieces = createInitialPieces();
+  app.pieces = createInitialPieces(count);
   app.turn = 1;
   app.winner = 0;
   app.moveCount = 0;
@@ -608,10 +574,22 @@ function startLocalGame(vsAi) {
   app.selectedKey = null;
   app.validMoves = new Map();
   app.isAnimating = false;
-  app.players = {
-    1: { slot: 1, name: vsAi ? '你' : '红方玩家', color: 'ruby', connected: true, inTarget: 0 },
-    2: { slot: 2, name: vsAi ? '星盘 AI' : '蓝方玩家', color: 'sapphire', connected: true, inTarget: 0 },
-  };
+
+  const aiNames = ['星盘 AI', '琉璃 AI', '流光 AI', '星耀 AI', '巧跃 AI'];
+  const players = {};
+  for (let s = 1; s <= count; s++) {
+    const camp = homeCamp[s];
+    const color = CAMP_META[camp]?.defaultColor || ALL_COLOR_IDS[(s - 1) % 6];
+    const isAi = vsAi && s > 1;
+    players[s] = {
+      slot: s,
+      name: vsAi ? (s === 1 ? '你' : aiNames[(s - 2) % aiNames.length]) : `玩家 ${s}`,
+      color,
+      isAi,
+      connected: true,
+    };
+  }
+  app.players = players;
 
   els.lobbyOverlay.classList.add('hidden');
   els.victoryOverlay.classList.add('hidden');
@@ -644,12 +622,9 @@ function executeLocalMove(fromKey, toKey, moveInfo) {
   app.validMoves = new Map();
   app.isAnimating = true;
 
-  const winner = checkWinner(app.pieces);
-  if (winner) {
-    app.winner = winner;
-  } else {
-    app.turn = app.turn === 1 ? 2 : 1;
-  }
+  const winner = checkWinner(app.pieces, app.maxPlayers);
+  if (winner) app.winner = winner;
+  else app.turn = (app.turn % app.maxPlayers) + 1;
 
   syncHud();
 
@@ -666,7 +641,7 @@ function executeLocalMove(fromKey, toKey, moveInfo) {
         showVictoryModal();
         return;
       }
-      if (app.mode === 'ai' && app.turn === 2) {
+      if (app.mode === 'ai' && app.players[app.turn]?.isAi) {
         scheduleAiTurn();
       }
     },
@@ -676,16 +651,16 @@ function executeLocalMove(fromKey, toKey, moveInfo) {
 function scheduleAiTurn() {
   clearTimeout(app.aiTimer);
   app.aiTimer = setTimeout(() => {
-    if (app.mode !== 'ai' || app.turn !== 2 || app.winner !== 0) return;
+    if (app.mode !== 'ai' || app.winner !== 0 || !app.players[app.turn]?.isAi) return;
     const recent = app.history.map((h) => h.lastMove).filter(Boolean);
-    const best = chooseBestAiMove(app.pieces, 2, app.superJump, recent);
+    const best = chooseBestAiMove(app.pieces, app.turn, app.superJump, recent, app.maxPlayers);
     if (!best) return;
     executeLocalMove(best.from, best.to, {
       path: best.path,
       isJump: best.isJump,
       hops: best.path.length - 1,
     });
-  }, 420);
+  }, 380);
 }
 
 // ============================================================
@@ -694,21 +669,17 @@ function scheduleAiTurn() {
 canvas.addEventListener('pointermove', (e) => {
   const key = renderer.hitTest(e.clientX, e.clientY);
   renderer.setHoverKey(key);
-
   if (!canUserActNow() || !key) {
     canvas.style.cursor = 'default';
     return;
   }
-
   const isOwnMarble = app.pieces[key] === app.turn;
   const isEmptyHole = !app.pieces[key];
   const isValidDest = app.selectedKey && (app.showHints ? app.validMoves.has(key) : isEmptyHole);
   canvas.style.cursor = isOwnMarble || isValidDest ? 'pointer' : 'default';
 });
 
-canvas.addEventListener('pointerleave', () => {
-  renderer.setHoverKey(null);
-});
+canvas.addEventListener('pointerleave', () => renderer.setHoverKey(null));
 
 canvas.addEventListener('pointerdown', (e) => {
   if (!canUserActNow()) return;
@@ -720,11 +691,9 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  // Clicking a valid destination moves the selected marble
   if (app.selectedKey && app.validMoves.has(key)) {
     const moveInfo = app.validMoves.get(key);
     const fromKey = app.selectedKey;
-
     if (app.mode === 'lan') {
       app.selectedKey = null;
       app.validMoves = new Map();
@@ -736,7 +705,6 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  // Clicking one of the active player's marbles selects/toggles it
   if (app.pieces[key] === app.turn) {
     if (app.selectedKey === key) {
       app.selectedKey = null;
@@ -750,13 +718,11 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  // In no-hints mode, clicking an unreachable empty hole keeps the piece selected and gives subtle feedback
   if (app.selectedKey && !app.showHints && !app.pieces[key]) {
     showToast('该位置无法一步或连跳到达', 1200);
     return;
   }
 
-  // Clicking elsewhere clears selection
   if (app.selectedKey) {
     app.selectedKey = null;
     app.validMoves = new Map();
@@ -773,6 +739,7 @@ function createLanRoom() {
   wsSend({
     type: 'create_room',
     name,
+    playerCount: app.createCount,
     color: app.createColor,
     superJump: app.createSuperJump,
     token: app.token || undefined,
@@ -796,7 +763,17 @@ function joinLanRoom(codeOverride) {
   });
 }
 
-// Theme buttons
+function wireCountSeg(containerId, onChange) {
+  $(containerId).querySelectorAll('.count-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      $(containerId).querySelectorAll('.count-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      onChange(Number(btn.dataset.count));
+    });
+  });
+}
+wireCountSeg('create-count-seg', (n) => (app.createCount = n));
+wireCountSeg('local-count-seg', (n) => (app.localCount = n));
+
 document.querySelectorAll('[data-theme-pick]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const themeId = btn.dataset.themePick;
@@ -809,7 +786,6 @@ document.querySelectorAll('[data-theme-pick]').forEach((btn) => {
   });
 });
 
-// Lobby Tabs
 document.querySelectorAll('.tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     const tab = btn.dataset.tab;
@@ -819,7 +795,6 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
   });
 });
 
-// Rule Toggles
 document.querySelectorAll('#pane-create .rule-opt').forEach((btn) => {
   btn.addEventListener('click', () => {
     app.createSuperJump = btn.dataset.super === 'true';
@@ -843,12 +818,12 @@ els.btnJoinRoom.addEventListener('click', () => joinLanRoom());
 els.btnRefreshRooms.addEventListener('click', () => wsSend({ type: 'list_rooms' }));
 els.btnStartLocal2P.addEventListener('click', () => startLocalGame(false));
 els.btnStartAi.addEventListener('click', () => startLocalGame(true));
+els.btnFillAi.addEventListener('click', () => wsSend({ type: 'fill_ai' }));
 
 els.joinCode.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') joinLanRoom();
 });
 
-// Topbar controls
 function applyHintsPreference(enabled, notify = false) {
   app.showHints = Boolean(enabled);
   localStorage.setItem('cc_hints', app.showHints ? 'true' : 'false');
@@ -858,24 +833,19 @@ function applyHintsPreference(enabled, notify = false) {
     b.classList.toggle('active', (b.dataset.hints === 'true') === app.showHints);
   });
   syncRenderer();
-  if (notify) {
-    showToast(app.showHints ? '已开启落点与路径提示' : '已关闭提示（盲算模式）', 1600);
-  }
+  if (notify) showToast(app.showHints ? '已开启落点与路径提示' : '已关闭提示（盲算模式）', 1600);
 }
 
 document.querySelectorAll('[data-hints-group] .rule-opt').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    applyHintsPreference(btn.dataset.hints === 'true', false);
-  });
+  btn.addEventListener('click', () => applyHintsPreference(btn.dataset.hints === 'true', false));
 });
 
-els.btnHints.addEventListener('click', () => {
-  applyHintsPreference(!app.showHints, true);
-});
+els.btnHints.addEventListener('click', () => applyHintsPreference(!app.showHints, true));
 
 els.btnFlip.addEventListener('click', () => {
-  app.flipped = !app.flipped;
-  syncHud();
+  const step = app.maxPlayers === 2 ? 180 : 60;
+  app.rotationDeg = (app.rotationDeg + step) % 360;
+  syncRenderer();
 });
 
 els.btnSound.addEventListener('click', () => {
@@ -902,7 +872,6 @@ els.btnLobby.addEventListener('click', () => {
   }
 });
 
-// Copy LAN Invite Link
 els.btnCopyUrl.addEventListener('click', async () => {
   const text = els.inviteUrl.value;
   try {
@@ -915,30 +884,37 @@ els.btnCopyUrl.addEventListener('click', async () => {
   }
 });
 
-// Undo & Restart
 els.btnUndo.addEventListener('click', () => {
   if (app.mode === 'lan') {
     wsSend({ type: 'request_undo' });
-    showToast('已向对手发送悔棋请求…');
+    showToast('已发送悔棋请求…');
     return;
   }
   if (app.history.length === 0 || app.isAnimating) return;
   clearTimeout(app.aiTimer);
-  // In AI mode, undo both AI's reply and user's move if possible
-  const steps = app.mode === 'ai' && app.turn === 1 && app.history.length >= 2 ? 2 : 1;
-  let snap;
-  for (let i = 0; i < steps; i++) snap = app.history.pop();
-  if (snap) {
-    app.pieces = snap.pieces;
-    app.turn = snap.turn;
-    app.moveCount = snap.moveCount;
-    app.lastMove = snap.lastMove;
-    app.winner = 0;
-    app.selectedKey = null;
-    app.validMoves = new Map();
-    syncHud();
-    showToast('已悔棋');
+  if (app.mode === 'ai') {
+    while (app.history.length > 0) {
+      const snap = app.history.pop();
+      app.pieces = snap.pieces;
+      app.turn = snap.turn;
+      app.moveCount = snap.moveCount;
+      app.lastMove = snap.lastMove;
+      if (app.turn === 1) break;
+    }
+  } else {
+    const snap = app.history.pop();
+    if (snap) {
+      app.pieces = snap.pieces;
+      app.turn = snap.turn;
+      app.moveCount = snap.moveCount;
+      app.lastMove = snap.lastMove;
+    }
   }
+  app.winner = 0;
+  app.selectedKey = null;
+  app.validMoves = new Map();
+  syncHud();
+  showToast('已悔棋');
 });
 
 els.btnUndoAccept.addEventListener('click', () => {
@@ -954,8 +930,8 @@ els.btnUndoDecline.addEventListener('click', () => {
 els.btnRestart.addEventListener('click', () => {
   if (app.mode === 'lan') {
     wsSend({ type: 'request_rematch' });
-    showToast('已发起重新开局，等待对手确认…');
-  } else if (app.mode === 'local2p') {
+    showToast('已发起重新开局，等待确认…');
+  } else if (app.mode === 'local') {
     startLocalGame(false);
   } else if (app.mode === 'ai') {
     startLocalGame(true);
@@ -965,31 +941,23 @@ els.btnRestart.addEventListener('click', () => {
 els.btnRematch.addEventListener('click', () => {
   if (app.mode === 'lan') {
     wsSend({ type: 'request_rematch' });
-    els.btnRematch.textContent = '已发起再来一局，等待对手确认…';
-  } else if (app.mode === 'local2p') {
+    els.btnRematch.textContent = '已发起再来一局，等待确认…';
+  } else if (app.mode === 'local') {
     startLocalGame(false);
   } else if (app.mode === 'ai') {
     startLocalGame(true);
   }
 });
 
-els.btnVictoryLobby.addEventListener('click', () => {
-  els.btnLobby.click();
-});
+els.btnVictoryLobby.addEventListener('click', () => els.btnLobby.click());
 
-// Quick Emotes
 document.querySelectorAll('.emote-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
-    if (app.mode !== 'lan') return;
-    wsSend({ type: 'emote', text: btn.dataset.emote });
+    if (app.mode === 'lan') wsSend({ type: 'emote', text: btn.dataset.emote });
   });
 });
 
-// ============================================================
-// Initialization
-// ============================================================
 async function init() {
-  // Restore saved nickname & theme
   const savedNick = localStorage.getItem('cc_nick') || '';
   if (savedNick) {
     els.createName.value = savedNick;
@@ -1015,36 +983,30 @@ async function init() {
   syncHud();
   connectWebSocket();
 
-  // Fetch LAN IP info from server
   try {
     const res = await fetch(`${BASE_PATH}/api/info`);
     const info = await res.json();
-    app.lanUrls = info.urls || [];
-    if (app.lanUrls.length > 0) {
-      app.lanBaseUrl = app.lanUrls[0].url;
+    if (info.urls && info.urls.length > 0) {
+      app.lanBaseUrl = info.urls[0].url;
       els.lanFooterText.textContent = `局域网联机地址: ${app.lanBaseUrl}${BASE_PATH}/`;
     } else {
-      app.lanBaseUrl = window.location.origin;
-      els.lanFooterText.textContent = `当前访问地址: ${app.lanBaseUrl}${BASE_PATH}/`;
+      els.lanFooterText.textContent = `当前访问地址: ${window.location.origin}${BASE_PATH}/`;
     }
     updateInvitePanel();
   } catch {
-    els.lanFooterText.textContent = `当前访问地址: ${window.location.origin}`;
+    els.lanFooterText.textContent = `当前访问地址: ${window.location.origin}${BASE_PATH}/`;
   }
 
-  // If opened with ?room=XXXX link (e.g. from QR code or shared LAN link), jump straight to Join tab!
   const params = new URLSearchParams(window.location.search);
   const urlRoom = params.get('room');
   if (urlRoom && /^\d{4}$/.test(urlRoom)) {
     els.joinCode.value = urlRoom;
-    // Switch to join tab
     document.querySelectorAll('.tab-btn').forEach((b) =>
       b.classList.toggle('active', b.dataset.tab === 'join')
     );
     document.querySelectorAll('.tab-pane').forEach((p) =>
       p.classList.toggle('active', p.id === 'pane-join')
     );
-    // If same session token already belongs to this room, auto-reconnect immediately
     if (sessionStorage.getItem('cc_room') === urlRoom && app.token) {
       wsSend({ type: 'join_room', code: urlRoom, token: app.token });
     } else {

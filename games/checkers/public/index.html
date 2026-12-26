@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>琉璃星盘 · 局域网双人跳棋</title>
+  <title>琉璃星盘 · 局域网多人跳棋</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -14,7 +14,7 @@
         <div class="brand-emblem" aria-hidden="true">✦</div>
         <div class="brand-text">
           <h1>琉璃星盘</h1>
-          <span class="brand-sub">局域网双人跳棋</span>
+          <span class="brand-sub">2–6 人局域网跳棋</span>
         </div>
         <div id="room-pill" class="room-pill hidden">
           <span id="room-pill-text">房间 ----</span>
@@ -34,8 +34,8 @@
         <button id="btn-hints" class="icon-btn active" title="开启 / 关闭可落点与连跳轨迹提示">
           <span class="btn-ico">◎</span><span class="btn-lbl" id="btn-hints-lbl">提示</span>
         </button>
-        <button id="btn-flip" class="icon-btn" title="翻转棋盘视角 (180°)">
-          <span class="btn-ico">⇅</span><span class="btn-lbl">翻转</span>
+        <button id="btn-flip" class="icon-btn" title="旋转棋盘视角 (60°)">
+          <span class="btn-ico">↻</span><span class="btn-lbl">旋转</span>
         </button>
         <button id="btn-sound" class="icon-btn active" title="开启 / 关闭音效">
           <span class="btn-ico">♪</span><span class="btn-lbl">音效</span>
@@ -55,43 +55,28 @@
       <section class="board-wrap" id="board-wrap">
         <canvas id="board-canvas"></canvas>
 
-        <!-- Turn Floating Banner (subtle, bottom-left / top-center on mobile) -->
+        <!-- Turn Floating Banner -->
         <div id="turn-banner" class="turn-banner hidden">
           <span id="turn-dot" class="marble-dot"></span>
           <span id="turn-text">等待开始</span>
         </div>
 
-        <!-- Floating Emote Bubbles -->
-        <div id="emote-top" class="emote-bubble emote-top hidden"></div>
-        <div id="emote-bottom" class="emote-bubble emote-bottom hidden"></div>
+        <!-- Floating Emote Bubble -->
+        <div id="emote-bubble" class="emote-bubble emote-top hidden"></div>
       </section>
 
       <!-- Side HUD Panel -->
       <aside class="hud-panel">
-        <!-- Top Player Card (Opponent in LAN mode, Player 2 in Local mode) -->
-        <div class="player-card" id="card-top">
-          <div class="player-head">
-            <div class="marble-badge" id="badge-top"></div>
-            <div class="player-meta">
-              <div class="player-name-row">
-                <span class="player-name" id="name-top">等待对手加入…</span>
-                <span class="conn-dot" id="conn-top"></span>
-              </div>
-              <span class="player-role" id="role-top">上方阵营</span>
-            </div>
-            <span class="turn-tag hidden" id="tag-top">思考中</span>
-          </div>
-          <div class="progress-row">
-            <div class="progress-track">
-              <div class="progress-fill" id="prog-top" style="width: 0%"></div>
-            </div>
-            <span class="progress-num" id="score-top">0/10</span>
-          </div>
+        <!-- Dynamic 2/3/4/6 Players List -->
+        <div class="players-card">
+          <div id="players-list" class="players-list"></div>
+          <button id="btn-fill-ai" class="btn-primary-gold hidden" style="height:36px;font-size:13px;margin-top:8px;">
+            AI 补位并立即开战
+          </button>
         </div>
 
         <!-- Center Status / LAN Invite Card -->
         <div class="center-card">
-          <!-- LAN Invite Panel (visible when waiting for P2 or toggled open) -->
           <div id="invite-panel" class="invite-panel hidden">
             <div class="invite-header">
               <span class="invite-title">局域网联机邀请</span>
@@ -102,10 +87,9 @@
               <input type="text" id="invite-url" readonly value="" aria-label="局域网邀请链接" />
               <button id="btn-copy-url" class="btn-gold-sm">复制</button>
             </div>
-            <p class="invite-hint">同一 Wi-Fi / 局域网下的电脑或手机扫码，或直接输入上方链接即可秒进房间</p>
+            <p class="invite-hint">同局域网电脑或手机扫码即可进房；人数未满时房主可点上方「AI 补位」开战</p>
           </div>
 
-          <!-- Match Info & Actions -->
           <div id="match-panel" class="match-panel">
             <div class="match-stats">
               <div class="stat-item">
@@ -119,8 +103,8 @@
               </div>
               <div class="stat-divider"></div>
               <div class="stat-item">
-                <span class="stat-label">模式</span>
-                <span class="stat-val" id="stat-mode">大厅</span>
+                <span class="stat-label">人数</span>
+                <span class="stat-val" id="stat-mode">2 人</span>
               </div>
             </div>
 
@@ -129,7 +113,6 @@
               <button id="btn-restart" class="btn-glass">↻ 重开</button>
             </div>
 
-            <!-- Quick Emotes (LAN mode) -->
             <div id="emote-bar" class="emote-bar hidden">
               <button class="emote-btn" data-emote="妙手！">妙手！</button>
               <button class="emote-btn" data-emote="好跳！✨">好跳！</button>
@@ -138,29 +121,8 @@
             </div>
 
             <div class="rules-tip">
-              点击己方琉璃珠查看所有可跳落点，悬停可预览完整<strong>连续跳跃轨迹</strong>。率先将全部 10 颗棋子移入对角阵营即获胜。
+              支持 <strong>2 / 3 / 4 / 6 人</strong>同盘对弈，每人加入后自动将己方阵营旋转至正下方。率先将全部 10 颗棋子移入对角阵营即获胜。
             </div>
-          </div>
-        </div>
-
-        <!-- Bottom Player Card (You in LAN mode, Player 1 in Local mode) -->
-        <div class="player-card" id="card-bottom">
-          <div class="player-head">
-            <div class="marble-badge" id="badge-bottom"></div>
-            <div class="player-meta">
-              <div class="player-name-row">
-                <span class="player-name" id="name-bottom">玩家一</span>
-                <span class="conn-dot online" id="conn-bottom"></span>
-              </div>
-              <span class="player-role" id="role-bottom">下方阵营</span>
-            </div>
-            <span class="turn-tag hidden" id="tag-bottom">轮到你</span>
-          </div>
-          <div class="progress-row">
-            <div class="progress-track">
-              <div class="progress-fill" id="prog-bottom" style="width: 0%"></div>
-            </div>
-            <span class="progress-num" id="score-bottom">0/10</span>
           </div>
         </div>
       </aside>
@@ -172,11 +134,10 @@
     <div class="lobby-card">
       <div class="lobby-hero">
         <div class="lobby-emblem">✦</div>
-        <h2>琉璃星盘 · 双人跳棋</h2>
-        <p>局域网免安装即开即玩 · 支持电脑与手机同网联机</p>
+        <h2>琉璃星盘 · 多人跳棋</h2>
+        <p>支持 2 / 3 / 4 / 6 人局域网联机 · 空位可由 AI 自动补齐</p>
       </div>
 
-      <!-- Mode Tabs -->
       <div class="lobby-tabs" role="tablist">
         <button class="tab-btn active" data-tab="create">创建联机房</button>
         <button class="tab-btn" data-tab="join">加入局域网</button>
@@ -188,6 +149,16 @@
         <div class="form-row">
           <label for="create-name">你的昵称</label>
           <input id="create-name" type="text" maxlength="14" placeholder="例如：棋圣小明" />
+        </div>
+
+        <div class="form-row">
+          <label>游戏人数（支持 AI 补位）</label>
+          <div class="count-seg" id="create-count-seg">
+            <button type="button" class="count-btn active" data-count="2">2 人对弈</button>
+            <button type="button" class="count-btn" data-count="3">3 人三角</button>
+            <button type="button" class="count-btn" data-count="4">4 人对角</button>
+            <button type="button" class="count-btn" data-count="6">6 人满盘</button>
+          </div>
         </div>
 
         <div class="form-row">
@@ -240,7 +211,7 @@
         </div>
 
         <div class="form-row">
-          <label>选择琉璃珠颜色</label>
+          <label>偏好琉璃珠颜色</label>
           <div class="color-picker" id="join-colors"></div>
         </div>
 
@@ -257,8 +228,18 @@
         </div>
       </div>
 
-      <!-- Tab 3: Local 2P / vs AI -->
+      <!-- Tab 3: Local / vs AI -->
       <div class="tab-pane" id="pane-local">
+        <div class="form-row">
+          <label>游戏人数</label>
+          <div class="count-seg" id="local-count-seg">
+            <button type="button" class="count-btn active" data-count="2">2 人</button>
+            <button type="button" class="count-btn" data-count="3">3 人</button>
+            <button type="button" class="count-btn" data-count="4">4 人</button>
+            <button type="button" class="count-btn" data-count="6">6 人满盘</button>
+          </div>
+        </div>
+
         <div class="form-row">
           <label>跳跃规则</label>
           <div class="rule-toggle" id="local-rule-toggle">
@@ -288,8 +269,8 @@
         </div>
 
         <div class="local-btns">
-          <button id="btn-start-local-2p" class="btn-primary-gold">同屏双人对战</button>
-          <button id="btn-start-ai" class="btn-secondary-gold">人机切磋 (vs AI)</button>
+          <button id="btn-start-local-2p" class="btn-primary-gold">同屏多人对战</button>
+          <button id="btn-start-ai" class="btn-secondary-gold">单人 vs AI</button>
         </div>
       </div>
 
@@ -318,6 +299,7 @@
       <h2 id="victory-title">恭喜获胜！</h2>
       <p id="victory-sub">全部 10 颗琉璃珠已归位</p>
       <div class="victory-stats" id="victory-stats">共用 28 步</div>
+      <div id="victory-ranks" class="victory-ranks"></div>
       <div class="victory-actions">
         <button id="btn-rematch" class="btn-primary-gold">再来一局</button>
         <button id="btn-victory-lobby" class="btn-glass">返回大厅</button>
